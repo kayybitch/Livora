@@ -1,0 +1,6 @@
+{
+  "name": "LIVORA",
+  "description": "Where Music Meets Emotion — Premium Liquid Glass Android Music Player with Media3 ExoPlayer, Room playlists, AudioEffect equalizer, and experimental InnerTube discovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

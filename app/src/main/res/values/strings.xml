@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">LIVORA</string>
+    <string name="app_tagline">Where Music Meets Emotion.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_developer">About</string>
+    <string name="developer_name">Rifki Pradana</string>
+    <string name="developer_email">rifkipradana014@gmail.com</string>
+    <string name="developer_role">Creator &amp; Lead Android Engineer</string>
+    <string name="developer_project">LIVORA Music Player</string>
+    <string name="developer_github_url" translatable="false"></string>
+    <string name="open_access_badge">100% Free Access · No Login Required</string>
+    <string name="cd_album_artwork">Album artwork</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_next_track">Next track</string>
+    <string name="cd_previous_track">Previous track</string>
+    <string name="cd_shuffle">Toggle shuffle</string>
+    <string name="cd_repeat">Toggle repeat mode</string>
+    <string name="cd_favorite">Toggle favorite</string>
+    <string name="cd_queue">Open playback queue</string>
+    <string name="cd_lyrics">Open synchronized lyrics</string>
+    <string name="cd_equalizer">Open audio equalizer</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_more_options">More options</string>
+    <string name="lyrics_unavailable">No synchronized lyrics available for this track.</string>
+</resources>

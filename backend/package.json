@@ -1,0 +1,15 @@
+{
+  "name": "livora-music-provider-api",
+  "version": "1.0.0",
+  "description": "LIVORA REST API with modular Provider Architecture, request validation, and experimental InnerTube metadata forwarding",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "zod": "^3.24.2"
+  }
+}
