@@ -40,7 +40,20 @@ class PlaylistRepository(private val playlistDao: PlaylistDao) {
 
     fun observePlaylistTracks(playlistId: Long): Flow<List<Track>> =
         playlistDao.observePlaylistTracks(playlistId).map { list ->
-            list.map {
+            list.mapNotNull {
+                if (it.trackId.startsWith("itunes_") || it.uri.contains("mzstatic.com")) {
+                    return@mapNotNull null
+                }
+                val source = when {
+                    it.trackId.startsWith("open_") || it.uri.startsWith("livora://resolve/") -> TrackSource.STREAM_PIPED
+                    it.trackId.startsWith("archive_") || it.uri.contains("archive.org") -> TrackSource.STREAM_ARCHIVE
+                    it.uri.startsWith("http") -> TrackSource.STREAM_AUDIUS
+                    else -> TrackSource.LOCAL
+                }
+                val externalId = if (source == TrackSource.STREAM_PIPED) {
+                    it.uri.removePrefix("livora://resolve/").takeIf { v -> it.uri.startsWith("livora://resolve/") && v.isNotBlank() }
+                        ?: it.trackId.removePrefix("open_").takeIf { v -> it.trackId.startsWith("open_") && v.isNotBlank() }
+                } else null
                 Track(
                     id = it.trackId,
                     title = it.title,
@@ -49,7 +62,8 @@ class PlaylistRepository(private val playlistDao: PlaylistDao) {
                     durationMs = it.durationMs,
                     uri = it.uri,
                     artworkUri = it.artworkUri,
-                    source = if (it.uri.startsWith("http")) TrackSource.STREAM_AUDIUS else TrackSource.LOCAL
+                    source = source,
+                    externalId = externalId
                 )
             }
         }
@@ -82,6 +96,9 @@ class PlaylistRepository(private val playlistDao: PlaylistDao) {
 
     suspend fun addTrackToPlaylist(playlistId: Long, track: Track) {
         val nextPos = playlistDao.getMaxPosition(playlistId) + 1
+        val stableUri = if (track.source == TrackSource.STREAM_PIPED && !track.externalId.isNullOrBlank()) {
+            "livora://resolve/${track.externalId}"
+        } else track.uri
         playlistDao.insertPlaylistTrack(
             PlaylistTrackEntity(
                 playlistId = playlistId,
@@ -90,7 +107,7 @@ class PlaylistRepository(private val playlistDao: PlaylistDao) {
                 artist = track.artist,
                 album = track.album,
                 durationMs = track.durationMs,
-                uri = track.uri,
+                uri = stableUri,
                 artworkUri = track.artworkUri,
                 position = nextPos
             )

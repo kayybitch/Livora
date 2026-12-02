@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,9 +98,13 @@ fun MiniPlayerBar(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = activeTrack.artist,
+                            text = playerState.playbackError?.takeIf { it.isNotBlank() } ?: activeTrack.artist,
                             style = MaterialTheme.typography.bodySmall,
-                            color = glass.mutedText,
+                            color = if (!playerState.playbackError.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                glass.mutedText
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -117,12 +122,20 @@ fun MiniPlayerBar(
                                 .background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = stringResource(R.string.cd_play_pause),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (playerState.isResolvingStream) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.cd_play_pause),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                     IconButton(

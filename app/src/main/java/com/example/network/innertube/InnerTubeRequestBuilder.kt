@@ -14,8 +14,11 @@ object InnerTubeRequestBuilder {
 
     private fun baseContext(): JSONObject {
         val locale = Locale.getDefault()
-        val hl = locale.language.ifBlank { "en" }
-        val gl = locale.country.ifBlank { "US" }
+        val hl = if (locale.language.equals("in", ignoreCase = true) || locale.language.equals("id", ignoreCase = true)) {
+            "id"
+        } else {
+            locale.language.ifBlank { "id" }
+        }
         return JSONObject().apply {
             put(
                 "client",
@@ -23,7 +26,7 @@ object InnerTubeRequestBuilder {
                     put("clientName", "WEB_REMIX")
                     put("clientVersion", "1.20241127.01.00")
                     put("hl", hl)
-                    put("gl", gl)
+                    put("gl", "ID")
                 }
             )
         }
@@ -94,6 +97,73 @@ object InnerTubeRequestBuilder {
         val root = JSONObject().apply {
             put("context", baseContext())
             put("videoId", videoId)
+        }
+        return root.toString().toRequestBody(JSON_MEDIA_TYPE)
+    }
+
+    const val ANDROID_VR_USER_AGENT =
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    const val ANDROID_VR_CLIENT_NAME_ID = "28"
+    const val ANDROID_VR_CLIENT_VERSION = "1.60.19"
+
+    const val IOS_USER_AGENT =
+        "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+    const val IOS_CLIENT_NAME_ID = "5"
+    const val IOS_CLIENT_VERSION = "19.45.4"
+
+    fun buildAndroidVrPlayerBody(videoId: String): RequestBody {
+        val root = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().apply {
+                    put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", "ANDROID_VR")
+                            put("clientVersion", ANDROID_VR_CLIENT_VERSION)
+                            put("deviceMake", "Oculus")
+                            put("deviceModel", "Quest 3")
+                            put("osName", "Android")
+                            put("osVersion", "12L")
+                            put("androidSdkVersion", 32)
+                            put("hl", "id")
+                            put("gl", "ID")
+                            put("utcOffsetMinutes", 420)
+                        }
+                    )
+                }
+            )
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+        return root.toString().toRequestBody(JSON_MEDIA_TYPE)
+    }
+
+    fun buildIosPlayerBody(videoId: String): RequestBody {
+        val root = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().apply {
+                    put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", "IOS")
+                            put("clientVersion", IOS_CLIENT_VERSION)
+                            put("deviceMake", "Apple")
+                            put("deviceModel", "iPhone16,2")
+                            put("osName", "iPhone")
+                            put("osVersion", "18.1.0.22B83")
+                            put("hl", "id")
+                            put("gl", "ID")
+                            put("utcOffsetMinutes", 420)
+                        }
+                    )
+                }
+            )
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
         }
         return root.toString().toRequestBody(JSON_MEDIA_TYPE)
     }

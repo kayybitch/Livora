@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,8 +40,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.domain.model.DiscoveryItem
-import com.example.domain.model.SearchContentType
 import com.example.domain.model.Track
 import com.example.ui.theme.LivoraFavoriteCoral
 import com.example.ui.theme.LocalLivoraColors
@@ -116,7 +113,18 @@ fun SongListItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (track.durationMs > 0L) {
+                if (track.isPreview) {
+                    val fullHint = if (track.fullDurationMs > 0L) {
+                        " · Preview 0:30 (${TimeFormatter.formatDuration(track.fullDurationMs)})"
+                    } else {
+                        " · Preview 0:30"
+                    }
+                    Text(
+                        text = fullHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glass.silverAccent
+                    )
+                } else if (track.durationMs > 0L) {
                     Text(
                         text = " · ${TimeFormatter.formatDuration(track.durationMs)}",
                         style = MaterialTheme.typography.labelSmall,
@@ -198,72 +206,6 @@ fun SongListItem(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun DiscoveryListItem(
-    item: DiscoveryItem,
-    onClick: () -> Unit,
-    onOpenOfficialYouTube: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val glass = LocalLivoraColors.current
-    LiquidGlassSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("discovery_item_${item.id}"),
-        shape = RoundedCornerShape(18.dp),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LivoraArtwork(
-                model = item.thumbnailUrl,
-                contentDescription = item.title,
-                modifier = Modifier.size(54.dp),
-                cornerRadius = if (item.contentType == SearchContentType.ARTIST) 27.dp else 12.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                val metaParts = buildList {
-                    add(item.contentType.name.lowercase().replaceFirstChar { it.uppercase() })
-                    if (item.subtitle.isNotBlank()) add(item.subtitle)
-                    if (!item.album.isNullOrBlank()) add(item.album)
-                    if (!item.durationText.isNullOrBlank()) add(item.durationText)
-                }.joinToString(" · ")
-                Text(
-                    text = metaParts,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onOpenOfficialYouTube,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = "Open in YouTube Music",
-                    tint = glass.silverAccent,
-                    modifier = Modifier.size(20.dp)
-                )
             }
         }
     }

@@ -40,25 +40,61 @@ interface AudiusApi {
         @Query("app_name") appName: String = "LIVORA"
     ): Response<ResponseBody>
 
+    @GET("playlists/search")
+    suspend fun searchPlaylists(
+        @Query("query") query: String,
+        @Query("limit") limit: Int = 15,
+        @Query("app_name") appName: String = "LIVORA"
+    ): Response<ResponseBody>
+
     @GET("users/search")
     suspend fun searchArtists(
         @Query("query") query: String,
         @Query("limit") limit: Int = 15,
         @Query("app_name") appName: String = "LIVORA"
     ): Response<ResponseBody>
+
+    @GET("users/{userId}/tracks")
+    suspend fun getArtistTracks(
+        @Path("userId") userId: String,
+        @Query("limit") limit: Int = 25,
+        @Query("app_name") appName: String = "LIVORA"
+    ): Response<ResponseBody>
 }
 
 object AudiusParser {
 
-    fun streamUrlForTrack(trackId: String): String =
-        "https://api.audius.co/v1/tracks/$trackId/stream?app_name=LIVORA"
+    fun parseDiscoveryHosts(rawJson: String): List<String> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val hosts = mutableListOf<String>()
+        for (i in 0 until data.length()) {
+            val host = data.optString(i).trim().trimEnd('/')
+            if (host.startsWith("https://")) {
+                hosts.add(host)
+            }
+        }
+        return hosts.distinct()
+    }
 
-    fun parseTracks(rawJson: String, favoriteIds: Set<String> = emptySet()): List<Track> {
+    fun streamUrlForTrack(trackId: String, hostBaseUrl: String = "https://api.audius.co"): String {
+        val cleanHost = hostBaseUrl.trim().trimEnd('/').removeSuffix("/v1")
+        return "$cleanHost/v1/tracks/$trackId/stream?app_name=LIVORA"
+    }
+
+    fun parseTracks(
+        rawJson: String,
+        favoriteIds: Set<String> = emptySet(),
+        hostBaseUrl: String = "https://api.audius.co"
+    ): List<Track> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
         val data = root.optJSONArray("data") ?: return emptyList()
         val tracks = mutableListOf<Track>()
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
+            if (!item.optBoolean("is_streamable", true)) continue
+            if (!item.isNull("stream_conditions")) continue
+
             val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
             val title = item.optString("title").takeIf { it.isNotBlank() } ?: continue
             val user = item.optJSONObject("user")
@@ -76,7 +112,7 @@ object AudiusParser {
                     artist = artist,
                     album = genre,
                     durationMs = durationSec * 1000L,
-                    uri = streamUrlForTrack(id),
+                    uri = streamUrlForTrack(id, hostBaseUrl),
                     artworkUri = artwork,
                     folderName = "Streaming",
                     source = TrackSource.STREAM_AUDIUS,
@@ -130,7 +166,8 @@ object AudiusParser {
                     title = name,
                     subtitle = if (trackCount > 0) "@$handle · $trackCount tracks" else "@$handle",
                     thumbnailUrl = thumb,
-                    contentType = SearchContentType.ARTIST
+                    contentType = SearchContentType.ARTIST,
+                    browseId = id
                 )
             )
         }

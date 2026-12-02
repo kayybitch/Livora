@@ -8,9 +8,12 @@ import com.example.domain.model.DiscoveryItem
 import com.example.domain.model.HomeSection
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
+import com.example.network.openmusic.OpenMusicUtils
+import com.example.repository.ArchiveAudioRepository
 import com.example.repository.AudiusRepository
 import com.example.repository.InnerTubeRepository
 import com.example.repository.MusicRepository
+import com.example.repository.OpenMusicRepository
 import com.example.repository.PlaylistRepository
 import com.example.repository.SettingsRepository
 import kotlinx.coroutines.async
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -25,6 +29,7 @@ data class HomeUiState(
     val quickPickTracks: List<Track> = emptyList(),
     val recommendedTracks: List<Track> = emptyList(),
     val popularTracks: List<Track> = emptyList(),
+    val indonesiaChartTracks: List<Track> = emptyList(),
     val trendingPlaylists: List<DiscoveryItem> = emptyList(),
     val recentlyPlayed: List<Track> = emptyList(),
     val recentlyAdded: List<Track> = emptyList(),
@@ -45,6 +50,8 @@ data class HomeUiState(
 class HomeViewModel(
     private val musicRepository: MusicRepository,
     private val audiusRepository: AudiusRepository,
+    private val archiveAudioRepository: ArchiveAudioRepository,
+    private val openMusicRepository: OpenMusicRepository,
     private val playlistRepository: PlaylistRepository,
     private val innerTubeRepository: InnerTubeRepository,
     private val settingsRepository: SettingsRepository
@@ -52,6 +59,7 @@ class HomeViewModel(
 
     private val popularStreamTracks = MutableStateFlow<List<Track>>(emptyList())
     private val recommendedStreamTracks = MutableStateFlow<List<Track>>(emptyList())
+    private val indonesiaChartsFlow = MutableStateFlow<List<Track>>(emptyList())
     private val trendingPlaylistsFlow = MutableStateFlow<List<DiscoveryItem>>(emptyList())
 
     private val discoverySections = MutableStateFlow<List<HomeSection>>(emptyList())
@@ -76,12 +84,14 @@ class HomeViewModel(
     private val streamCatalogFlow = combine(
         popularStreamTracks,
         recommendedStreamTracks,
+        indonesiaChartsFlow,
         trendingPlaylistsFlow,
         musicRepository.favoriteIds
-    ) { pop, rec, playlists, favIds ->
+    ) { pop, rec, charts, playlists, favIds ->
         StreamHomeSnapshot(
             popular = pop.map { it.copy(isFavorite = favIds.contains(it.id)) },
             recommended = rec.map { it.copy(isFavorite = favIds.contains(it.id)) },
+            indonesiaCharts = charts.map { it.copy(isFavorite = favIds.contains(it.id)) },
             trendingPlaylists = playlists
         )
     }
@@ -140,6 +150,7 @@ class HomeViewModel(
             quickPickTracks = quickPicks,
             recommendedTracks = recommended,
             popularTracks = stream.popular,
+            indonesiaChartTracks = stream.indonesiaCharts,
             trendingPlaylists = stream.trendingPlaylists,
             recentlyPlayed = local.recent.take(12),
             recentlyAdded = local.all.take(12),
@@ -171,40 +182,59 @@ class HomeViewModel(
             isDiscoveryLoading.value = true
             discoveryError.value = null
 
-            val popJob = async { audiusRepository.getTrendingTracks(limit = 16) }
-            val recJob = async { audiusRepository.getTrendingTracks(genre = "Electronic", limit = 12) }
+            val openIndoJob = async { openMusicRepository.getIndonesianTrendingSongs(limit = 18) }
+            val audiusIndoJob = async { audiusRepository.getIndonesianFullTracks(limit = 16) }
+            val archiveIndoJob = async { archiveAudioRepository.getIndonesianFullTracks(limit = 14) }
+            val audiusPopJob = async { audiusRepository.getTrendingTracks(limit = 14) }
             val plJob = async { audiusRepository.getTrendingPlaylists(limit = 10) }
-            val ytJob = async { innerTubeRepository.fetchHomeDiscovery() }
 
-            popJob.await().onSuccess { popularStreamTracks.value = it }
-            recJob.await().onSuccess { rec ->
-                recommendedStreamTracks.value = if (rec.isNotEmpty()) rec else popularStreamTracks.value.reversed()
+            val openIndo = openIndoJob.await().getOrDefault(emptyList())
+            val audiusIndo = audiusIndoJob.await().getOrDefault(emptyList())
+            val archiveIndo = archiveIndoJob.await().getOrDefault(emptyList())
+            val audiusPop = audiusPopJob.await().getOrDefault(emptyList())
+            val audiusPlaylists = plJob.await().getOrDefault(emptyList())
+
+            // Prioritize Indonesian full-length tracks + global trending (zero 30s cutoff!)
+            val indonesianFull = (openIndo + audiusIndo + archiveIndo)
+                .distinctBy { it.externalId ?: "${it.title.lowercase()}_${it.artist.lowercase()}" }
+            val fullLengthFeed = (indonesianFull + audiusPop).distinctBy { it.id }
+
+            popularStreamTracks.value = fullLengthFeed
+            recommendedStreamTracks.value = if (indonesianFull.isNotEmpty()) {
+                (indonesianFull.reversed() + audiusPop.reversed()).distinctBy { it.id }
+            } else {
+                audiusPop.reversed()
             }
-            plJob.await().onSuccess { trendingPlaylistsFlow.value = it }
-            ytJob.await()
-                .onSuccess { sections -> discoverySections.value = sections }
-                .onFailure { err ->
-                    if (popularStreamTracks.value.isEmpty()) {
-                        discoveryError.value = err.message ?: "Unable to load music feed."
-                    }
-                }
+
+            indonesiaChartsFlow.value = indonesianFull.take(14)
+
+            trendingPlaylistsFlow.value = audiusPlaylists.distinctBy { it.id }
+            discoverySections.value = emptyList()
+            if (popularStreamTracks.value.isEmpty() && indonesiaChartsFlow.value.isEmpty()) {
+                discoveryError.value = "Unable to load music feed."
+            }
             isDiscoveryLoading.value = false
         }
     }
 
-    fun openAudiusPlaylist(item: DiscoveryItem) {
-        val playlistId = item.playlistId ?: return
+    fun openPlayableCollection(item: DiscoveryItem) {
         viewModelScope.launch {
             browsedDetailTitle.value = item.title
             browsedPlayableTracks.value = emptyList()
             browsedDetailSections.value = emptyList()
             browseDetailError.value = null
             isBrowsingDetail.value = true
-            audiusRepository.getPlaylistTracks(playlistId)
-                .onSuccess { tracks -> browsedPlayableTracks.value = tracks }
-                .onFailure { err -> browseDetailError.value = err.message ?: "Unable to load playlist." }
+            if (!item.playlistId.isNullOrBlank()) {
+                audiusRepository.getPlaylistTracks(item.playlistId)
+                    .onSuccess { tracks -> browsedPlayableTracks.value = tracks }
+                    .onFailure { err -> browseDetailError.value = err.message ?: "Unable to load playlist." }
+            }
             isBrowsingDetail.value = false
         }
+    }
+
+    fun openAudiusPlaylist(item: DiscoveryItem) {
+        openPlayableCollection(item)
     }
 
     fun browseDiscoveryItem(item: DiscoveryItem) {
@@ -215,8 +245,15 @@ class HomeViewModel(
             browsedDetailSections.value = emptyList()
             browseDetailError.value = null
             isBrowsingDetail.value = true
+            val favIds = musicRepository.favoriteIds.first()
             innerTubeRepository.browseDetail(browseId)
-                .onSuccess { res -> browsedDetailSections.value = res.sections }
+                .onSuccess { res ->
+                    browsedDetailSections.value = res.sections
+                    browsedPlayableTracks.value = res.sections
+                        .flatMap { it.items }
+                        .mapNotNull { OpenMusicUtils.discoveryItemToTrack(it, favIds) }
+                        .distinctBy { it.id }
+                }
                 .onFailure { err -> browseDetailError.value = err.message ?: "Unable to load details." }
             isBrowsingDetail.value = false
         }
@@ -240,6 +277,7 @@ class HomeViewModel(
     private data class StreamHomeSnapshot(
         val popular: List<Track>,
         val recommended: List<Track>,
+        val indonesiaCharts: List<Track>,
         val trendingPlaylists: List<DiscoveryItem>
     )
 

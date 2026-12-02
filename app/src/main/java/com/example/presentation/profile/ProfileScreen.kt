@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
@@ -73,7 +72,6 @@ fun ProfileScreen(
     val glass = LocalLivoraColors.current
 
     var showEditProfile by remember { mutableStateOf(false) }
-    var showBackendUrlDialog by remember { mutableStateOf(false) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -239,39 +237,6 @@ fun ProfileScreen(
             }
         }
 
-        // Experimental InnerTube Provider Settings
-        item {
-            LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.SettingsEthernet, contentDescription = null, tint = glass.silverAccent)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Discovery Provider", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    SettingToggleRow(
-                        title = "InnerTube Metadata Provider (Experimental)",
-                        subtitle = "Can be disabled or pointed to an official/custom backend provider",
-                        checked = state.settings.innerTubeEnabled,
-                        onCheckedChange = { viewModel.setInnerTubeEnabled(it) }
-                    )
-
-                    OutlinedButton(
-                        onClick = { showBackendUrlDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            if (state.settings.customBackendUrl.isBlank()) "Configure Custom Provider URL (Optional)"
-                            else "Provider URL: ${state.settings.customBackendUrl}"
-                        )
-                    }
-                }
-            }
-        }
-
         // Storage Settings
         item {
             LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -423,41 +388,6 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditProfile = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showBackendUrlDialog) {
-        var urlInput by remember { mutableStateOf(state.settings.customBackendUrl) }
-        AlertDialog(
-            onDismissRequest = { showBackendUrlDialog = false },
-            title = { Text("Custom Discovery Provider URL") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Leave blank to use the direct experimental InnerTube metadata endpoint, or enter your Express.js provider proxy URL (e.g. http://10.0.2.2:3000/api/music/).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.mutedText
-                    )
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("Base URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.setCustomBackendUrl(urlInput)
-                        showBackendUrlDialog = false
-                    }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBackendUrlDialog = false }) { Text("Cancel") }
             }
         )
     }

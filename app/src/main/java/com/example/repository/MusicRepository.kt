@@ -110,7 +110,11 @@ class MusicRepository(
     }
 
     val favorites: Flow<List<Track>> = favoriteDao.observeFavorites().map { list ->
-        list.map {
+        list.mapNotNull {
+            val src = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL)
+            if (!src.isPlayableInApp || it.trackId.startsWith("itunes_") || it.uri.contains("mzstatic.com")) {
+                return@mapNotNull null
+            }
             Track(
                 id = it.trackId,
                 title = it.title,
@@ -119,7 +123,7 @@ class MusicRepository(
                 durationMs = it.durationMs,
                 uri = it.uri,
                 artworkUri = it.artworkUri,
-                source = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL),
+                source = src,
                 externalId = it.externalId,
                 isFavorite = true
             )
@@ -130,7 +134,11 @@ class MusicRepository(
         historyDao.observePlayHistory(30),
         favoriteIds
     ) { history, favIds ->
-        history.map {
+        history.mapNotNull {
+            val src = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL)
+            if (!src.isPlayableInApp || it.trackId.startsWith("itunes_") || it.uri.contains("mzstatic.com")) {
+                return@mapNotNull null
+            }
             Track(
                 id = it.trackId,
                 title = it.title,
@@ -139,7 +147,7 @@ class MusicRepository(
                 durationMs = it.durationMs,
                 uri = it.uri,
                 artworkUri = it.artworkUri,
-                source = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL),
+                source = src,
                 externalId = it.externalId,
                 isFavorite = favIds.contains(it.trackId)
             )
@@ -150,7 +158,11 @@ class MusicRepository(
         historyDao.observeMostPlayed(20),
         favoriteIds
     ) { history, favIds ->
-        history.map {
+        history.mapNotNull {
+            val src = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL)
+            if (!src.isPlayableInApp || it.trackId.startsWith("itunes_") || it.uri.contains("mzstatic.com")) {
+                return@mapNotNull null
+            }
             Track(
                 id = it.trackId,
                 title = it.title,
@@ -159,7 +171,7 @@ class MusicRepository(
                 durationMs = it.durationMs,
                 uri = it.uri,
                 artworkUri = it.artworkUri,
-                source = runCatching { TrackSource.valueOf(it.source) }.getOrDefault(TrackSource.LOCAL),
+                source = src,
                 externalId = it.externalId,
                 isFavorite = favIds.contains(it.trackId)
             )
@@ -195,6 +207,9 @@ class MusicRepository(
         if (favoriteDao.isFavorite(track.id)) {
             favoriteDao.removeFavorite(track.id)
         } else {
+            val stableUri = if (track.source == TrackSource.STREAM_PIPED && !track.externalId.isNullOrBlank()) {
+                "livora://resolve/${track.externalId}"
+            } else track.uri
             favoriteDao.addFavorite(
                 FavoriteEntity(
                     trackId = track.id,
@@ -202,7 +217,7 @@ class MusicRepository(
                     artist = track.artist,
                     album = track.album,
                     durationMs = track.durationMs,
-                    uri = track.uri,
+                    uri = stableUri,
                     artworkUri = track.artworkUri,
                     source = track.source.name,
                     externalId = track.externalId
@@ -213,6 +228,9 @@ class MusicRepository(
 
     suspend fun recordPlayback(track: Track) {
         val existing = historyDao.getHistoryEntry(track.id)
+        val stableUri = if (track.source == TrackSource.STREAM_PIPED && !track.externalId.isNullOrBlank()) {
+            "livora://resolve/${track.externalId}"
+        } else track.uri
         historyDao.upsertPlayHistory(
             PlayHistoryEntity(
                 trackId = track.id,
@@ -220,7 +238,7 @@ class MusicRepository(
                 artist = track.artist,
                 album = track.album,
                 durationMs = track.durationMs,
-                uri = track.uri,
+                uri = stableUri,
                 artworkUri = track.artworkUri,
                 source = track.source.name,
                 externalId = track.externalId,

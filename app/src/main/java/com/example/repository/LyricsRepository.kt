@@ -62,45 +62,43 @@ class LyricsRepository(
 
         // 3. Authorized LRCLIB public synced lyrics lookup
         val lrcLibResult = fetchFromLrcLib(track)
-        if (lrcLibResult != null) {
+        if (lrcLibResult != null && lrcLibResult.isSynced) {
             return@withContext lrcLibResult
         }
 
-        // 4. Optional InnerTube transcript/lyrics browse fallback for YouTube metadata or song search
-        if (track.source == TrackSource.YOUTUBE_METADATA && !track.externalId.isNullOrBlank()) {
-            val ytLyrics = fetchInnerTubeLyrics(track.externalId)
-            if (ytLyrics.isNotEmpty()) {
-                return@withContext LyricsState(
-                    trackId = track.id,
-                    lines = ytLyrics,
-                    isSynced = ytLyrics.any { it.timestampMs >= 0L },
-                    sourceLabel = "YouTube Music",
-                    isLoading = false
-                )
-            }
+        // 4. Optional InnerTube plain/timed lyrics fallback (when LRCLIB only had plain or nothing)
+        val ytLyrics = if (track.source == TrackSource.YOUTUBE_METADATA && !track.externalId.isNullOrBlank()) {
+            fetchInnerTubeLyrics(track.externalId)
         } else {
             val (parsedArtist, parsedTitle) = LyricsQueryNormalizer.extractArtistTitlePair(track.title, track.artist)
-            val ytSearchLyrics = searchInnerTubeLyrics(
+            searchInnerTubeLyrics(
                 artist = LyricsQueryNormalizer.primaryArtist(parsedArtist),
                 title = parsedTitle
             )
-            if (ytSearchLyrics.isNotEmpty()) {
-                return@withContext LyricsState(
-                    trackId = track.id,
-                    lines = ytSearchLyrics,
-                    isSynced = ytSearchLyrics.any { it.timestampMs >= 0L },
-                    sourceLabel = "YouTube Music",
-                    isLoading = false
-                )
-            }
+        }
+        val ytHasSynced = ytLyrics.any { it.timestampMs >= 0L }
+        if (ytLyrics.isNotEmpty() && (ytHasSynced || lrcLibResult == null)) {
+            return@withContext LyricsState(
+                trackId = track.id,
+                lines = ytLyrics,
+                isSynced = ytHasSynced,
+                isPreviewAudio = false,
+                sourceLabel = if (ytHasSynced) "YouTube Timed" else "Online Lyrics",
+                isLoading = false
+            )
+        }
+
+        if (lrcLibResult != null) {
+            return@withContext lrcLibResult
         }
 
         LyricsState(
             trackId = track.id,
             lines = emptyList(),
             isSynced = false,
+            isPreviewAudio = false,
             isLoading = false,
-            errorMessage = "No synchronized lyrics available for this track."
+            errorMessage = "No lyrics available for this track."
         )
     }
 
@@ -124,27 +122,101 @@ class LyricsRepository(
     }
 
     private fun extractEmbeddedLyrics(uriString: String): String? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, Uri.parse(uriString))
-            // Metadata key 1001 is METADATA_KEY_LYRICS in some containers; try common tag fallback safely
-            null
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uriString))?.use { stream ->
+                val header = ByteArray(10)
+                if (stream.read(header) != 10) return@runCatching null
+                if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+                    return@runCatching null
+                }
+                val majorVersion = header[3].toInt() and 0xFF
+                if (majorVersion !in 3..4) return@runCatching null
+                val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                    ((header[7].toInt() and 0x7F) shl 14) or
+                    ((header[8].toInt() and 0x7F) shl 7) or
+                    (header[9].toInt() and 0x7F)
+                val safeReadSize = tagSize.coerceAtMost(512 * 1024)
+                if (safeReadSize <= 10) return@runCatching null
+                val buffer = ByteArray(safeReadSize)
+                var totalRead = 0
+                while (totalRead < safeReadSize) {
+                    val read = stream.read(buffer, totalRead, safeReadSize - totalRead)
+                    if (read <= 0) break
+                    totalRead += read
+                }
+                parseId3UsltFrame(buffer, totalRead, majorVersion)
+            }
+        }.getOrNull()
+    }
+
+    private fun parseId3UsltFrame(data: ByteArray, length: Int, majorVersion: Int): String? {
+        var pos = 0
+        while (pos + 10 <= length) {
+            val frameId = String(data, pos, 4, Charsets.ISO_8859_1)
+            if (frameId.all { it == '\u0000' }) break
+            val frameSize = if (majorVersion == 4) {
+                ((data[pos + 4].toInt() and 0x7F) shl 21) or
+                    ((data[pos + 5].toInt() and 0x7F) shl 14) or
+                    ((data[pos + 6].toInt() and 0x7F) shl 7) or
+                    (data[pos + 7].toInt() and 0x7F)
+            } else {
+                ((data[pos + 4].toInt() and 0xFF) shl 24) or
+                    ((data[pos + 5].toInt() and 0xFF) shl 16) or
+                    ((data[pos + 6].toInt() and 0xFF) shl 8) or
+                    (data[pos + 7].toInt() and 0xFF)
+            }
+            pos += 10
+            if (frameSize <= 0 || pos + frameSize > length) break
+            if (frameId == "USLT" && frameSize > 4) {
+                val encoding = data[pos].toInt() and 0xFF
+                // Skip encoding (1 byte) + language (3 bytes) + content descriptor up to null terminator
+                val charset = when (encoding) {
+                    1 -> Charsets.UTF_16
+                    2 -> Charsets.UTF_16BE
+                    3 -> Charsets.UTF_8
+                    else -> Charsets.ISO_8859_1
+                }
+                var textStart = pos + 4
+                if (encoding == 1 || encoding == 2) {
+                    while (textStart + 1 < pos + frameSize) {
+                        if (data[textStart] == 0.toByte() && data[textStart + 1] == 0.toByte()) {
+                            textStart += 2
+                            break
+                        }
+                        textStart += 2
+                    }
+                } else {
+                    while (textStart < pos + frameSize) {
+                        if (data[textStart] == 0.toByte()) {
+                            textStart += 1
+                            break
+                        }
+                        textStart += 1
+                    }
+                }
+                if (textStart < pos + frameSize) {
+                    val extracted = String(data, textStart, (pos + frameSize) - textStart, charset)
+                        .trim('\u0000', ' ', '\r', '\n')
+                    if (extracted.isNotBlank()) return extracted
+                }
+            }
+            pos += frameSize
         }
+        return null
     }
 
     private suspend fun fetchFromLrcLib(track: Track): LyricsState? {
-        val durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
+        val targetDurationMs = track.fullDurationMs.takeIf { it > 0L } ?: track.durationMs
+        val durationSec = (targetDurationMs / 1000L).toInt().takeIf { it > 15 }
         // Audius sets Track.album to the track genre (e.g. "Electronic", "Audius Stream") — never pass genre as album_name
         val realAlbum = track.album.takeIf {
             track.source != TrackSource.STREAM_AUDIUS &&
                 it.isNotBlank() &&
                 !it.equals("Unknown Album", ignoreCase = true) &&
                 !it.equals("Audius Stream", ignoreCase = true) &&
-                !it.equals("Single", ignoreCase = true)
+                !it.equals("Single", ignoreCase = true) &&
+                !it.equals("Catalog", ignoreCase = true) &&
+                !it.equals("Indonesia Top", ignoreCase = true)
         }
 
         val (splitArtist, splitTitle) = LyricsQueryNormalizer.extractArtistTitlePair(track.title, track.artist)
@@ -152,35 +224,52 @@ class LyricsRepository(
         val cleanArtist = LyricsQueryNormalizer.cleanArtist(track.artist)
         val primaryArtist = LyricsQueryNormalizer.primaryArtist(splitArtist)
 
-        var bestPlainFallback: LyricsState? = null
+        var bestPlainFallback: Pair<LyricsState, Int>? = null
 
-        // Helper to parse an LRCLIB JSON object and score it
+        // Helper to parse an LRCLIB JSON object and score its title/artist/version/duration accuracy
         fun parseCandidate(obj: JSONObject): Pair<LyricsState, Int>? {
             if (obj.optBoolean("instrumental", false)) return null
             val synced = obj.optString("syncedLyrics").takeIf { it != "null" && it.isNotBlank() }
             val plain = obj.optString("plainLyrics").takeIf { it != "null" && it.isNotBlank() }
             val parsed = LrcParser.parse(synced, plain)
             if (parsed.lines.isEmpty()) return null
+
             val candidateDur = obj.optInt("duration", -1)
-            val durDiff = if (durationSec != null && candidateDur > 0) abs(candidateDur - durationSec) else 999
+            val candidateTitle = obj.optString("trackName").ifBlank { obj.optString("name") }
+            val candidateArtist = obj.optString("artistName")
+            val matchScore = com.example.network.lyrics.LyricsCandidateScorer.score(
+                expectedTitle = splitTitle,
+                expectedArtist = primaryArtist,
+                expectedDurationSec = durationSec,
+                candidateTitle = candidateTitle,
+                candidateArtist = candidateArtist,
+                candidateDurationSec = candidateDur,
+                isSynced = parsed.isSynced
+            )
+            // Guard only against wildly mismatched duration (>90s) while preferring closer duration matches via scorer
+            if (parsed.isSynced && durationSec != null && candidateDur > 0 && abs(candidateDur - durationSec) > 90) {
+                return null
+            }
+
             val state = LyricsState(
                 trackId = track.id,
                 lines = parsed.lines,
                 isSynced = parsed.isSynced,
+                isPreviewAudio = false,
                 sourceLabel = if (parsed.isSynced) "LRCLIB Synced" else "LRCLIB",
                 isLoading = false
             )
-            return state to durDiff
+            return state to matchScore
         }
 
-        // 1. Direct /api/get attempts (only return early if synced; otherwise hold plain fallback)
+        // 1. Direct /api/get attempts (only return early if synced AND closely matched)
         val getAttempts = listOfNotNull(
             Triple(track.title, track.artist, realAlbum to durationSec),
             if (cleanTitle != track.title || cleanArtist != track.artist || realAlbum != null) {
                 Triple(cleanTitle, cleanArtist, null to durationSec)
             } else null,
             if (splitTitle != cleanTitle || splitArtist != cleanArtist) {
-                Triple(splitTitle, primaryArtist, null to null)
+                Triple(splitTitle, primaryArtist, null to durationSec)
             } else null
         ).distinct()
 
@@ -195,17 +284,19 @@ class LyricsRepository(
                 )
                 if (resp.isSuccessful) {
                     val bodyStr = resp.body()?.string().orEmpty()
-                    if (bodyStr.isNotBlank()) parseCandidate(JSONObject(bodyStr))?.first else null
+                    if (bodyStr.isNotBlank()) parseCandidate(JSONObject(bodyStr)) else null
                 } else null
             }.getOrNull()
 
             if (candidate != null) {
-                if (candidate.isSynced) return candidate
-                if (bestPlainFallback == null) bestPlainFallback = candidate
+                if (candidate.first.isSynced && candidate.second >= 500) return candidate.first
+                if (bestPlainFallback == null || candidate.second > bestPlainFallback.second) {
+                    bestPlainFallback = candidate
+                }
             }
         }
 
-        // 2. Search LRCLIB with structured track/artist & general query, preferring synced results
+        // 2. Search LRCLIB with structured track/artist & general query, scoring synced results accurately
         val syncedCandidates = mutableListOf<Pair<LyricsState, Int>>()
         val plainCandidates = mutableListOf<Pair<LyricsState, Int>>()
 
@@ -230,7 +321,8 @@ class LyricsRepository(
         if (splitTitle.isNotBlank() && primaryArtist.isNotBlank()) {
             collectFromSearch { NetworkModule.lrcLibApi.searchLyricsByTrackArtist(splitTitle, primaryArtist) }
         }
-        if (syncedCandidates.isEmpty() && cleanTitle.isNotBlank()) {
+        val bestSoFar = syncedCandidates.maxByOrNull { it.second }?.second ?: 0
+        if (bestSoFar < 650 && cleanTitle.isNotBlank()) {
             val queries = listOf(
                 "$primaryArtist $splitTitle".trim(),
                 "$cleanArtist $cleanTitle".trim(),
@@ -239,15 +331,16 @@ class LyricsRepository(
 
             for (q in queries) {
                 collectFromSearch { NetworkModule.lrcLibApi.searchLyrics(q) }
-                if (syncedCandidates.isNotEmpty()) break
+                if ((syncedCandidates.maxByOrNull { it.second }?.second ?: 0) >= 650) break
             }
         }
 
-        if (syncedCandidates.isNotEmpty()) {
-            return syncedCandidates.minByOrNull { it.second }?.first
+        val bestSynced = syncedCandidates.maxByOrNull { it.second }
+        if (bestSynced != null && bestSynced.second >= 380) {
+            return bestSynced.first
         }
 
-        return plainCandidates.minByOrNull { it.second }?.first ?: bestPlainFallback
+        return plainCandidates.maxByOrNull { it.second }?.first ?: bestPlainFallback?.first
     }
 
     private suspend fun searchInnerTubeLyrics(artist: String, title: String): List<LyricLine> {
@@ -278,8 +371,7 @@ class LyricsRepository(
                 val browseLines = InnerTubeParser.parseLyricsFromBrowseOrTranscript(browseResp.body()?.string().orEmpty())
                 if (browseLines.isNotEmpty()) return@runCatching browseLines
             }
-            val transcriptResp = api.getTranscript(InnerTubeRequestBuilder.buildTranscriptBody(videoId))
-            InnerTubeParser.parseLyricsFromBrowseOrTranscript(transcriptResp.body()?.string().orEmpty())
+            emptyList()
         }.getOrDefault(emptyList())
     }
 }

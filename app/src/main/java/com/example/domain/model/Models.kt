@@ -17,7 +17,13 @@ enum class RepeatMode {
 enum class TrackSource {
     LOCAL,
     STREAM_AUDIUS,
-    YOUTUBE_METADATA
+    STREAM_ARCHIVE,
+    STREAM_PIPED,
+    STREAM_CATALOG,
+    YOUTUBE_METADATA;
+
+    val isPlayableInApp: Boolean
+        get() = this == LOCAL || this == STREAM_AUDIUS || this == STREAM_ARCHIVE || this == STREAM_PIPED
 }
 
 enum class SearchContentType {
@@ -60,7 +66,9 @@ data class Track(
     val bitrateKbps: Int = 0,
     val source: TrackSource = TrackSource.LOCAL,
     val externalId: String? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val isPreview: Boolean = false,
+    val fullDurationMs: Long = 0L
 )
 
 @Immutable
@@ -130,6 +138,7 @@ data class LyricsState(
     val trackId: String? = null,
     val lines: List<LyricLine> = emptyList(),
     val isSynced: Boolean = false,
+    val isPreviewAudio: Boolean = false,
     val sourceLabel: String = "",
     val isLoading: Boolean = false,
     val errorMessage: String? = null
@@ -170,6 +179,8 @@ data class PlayerUiState(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val playbackSpeed: Float = 1.0f,
     val isConnected: Boolean = false,
+    val isResolvingStream: Boolean = false,
+    val playbackError: String? = null,
     val sleepTimerRemainingSec: Int? = null,
     val sleepAfterCurrentTrack: Boolean = false
 )

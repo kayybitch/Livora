@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.components.LiquidGlassSurface
 import com.example.components.LivoraAmbientCanvas
+import com.example.network.lyrics.LrcParser
 import com.example.ui.theme.LocalLivoraColors
 import com.example.ui.theme.OutfitFontFamily
 import java.util.Locale
@@ -87,6 +88,7 @@ fun LyricsScreen(
     var showFontControls by remember { mutableStateOf(false) }
     var showSyncControls by remember { mutableStateOf(false) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
+    var tapToSyncMode by remember(lyricsState.trackId) { mutableStateOf(false) }
     var syncOffsetMs by remember(lyricsState.trackId) { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
@@ -96,65 +98,46 @@ fun LyricsScreen(
         if (uri != null) viewModel.importLrcFile(uri)
     }
 
-    val effectiveDurationMs = playerState.durationMs.takeIf { it > 0L }
-        ?: playerState.currentTrack?.durationMs
-        ?: 0L
+    val trackDurationMs = playerState.durationMs.takeIf { it > 0L }
+        ?: playerState.currentTrack?.durationMs?.takeIf { it > 0L }
+        ?: 180_000L
 
-    // Compute proportional timestamps when only plain (unsynced) lyrics are available
-    val estimatedTimestamps = remember(lyricsState.lines, lyricsState.isSynced, effectiveDurationMs) {
-        if (lyricsState.isSynced || lyricsState.lines.isEmpty() || effectiveDurationMs <= 0L) {
+    val effectiveLines = remember(lyricsState.lines, lyricsState.isSynced, trackDurationMs) {
+        if (lyricsState.lines.isEmpty()) {
             emptyList()
+        } else if (lyricsState.isSynced) {
+            lyricsState.lines
         } else {
-            val totalLines = lyricsState.lines.size
-            val introBuffer = (effectiveDurationMs * 0.05f).toLong().coerceAtMost(8_000L)
-            val outroBuffer = (effectiveDurationMs * 0.05f).toLong().coerceAtMost(8_000L)
-            val span = (effectiveDurationMs - introBuffer - outroBuffer).coerceAtLeast(1_000L)
-            lyricsState.lines.indices.map { i ->
-                introBuffer + (span * i) / totalLines.coerceAtLeast(1)
-            }
+            LrcParser.estimateLineTimestamps(lyricsState.lines, trackDurationMs)
         }
     }
 
-    val isUsingAutoTiming = !lyricsState.isSynced && estimatedTimestamps.isNotEmpty()
+    val isLiveSynced = effectiveLines.isNotEmpty()
 
     val activeIndex = remember(
-        lyricsState.lines,
-        lyricsState.isSynced,
-        estimatedTimestamps,
+        effectiveLines,
+        isLiveSynced,
         playerState.positionMs,
         syncOffsetMs
     ) {
-        if (lyricsState.lines.isEmpty()) {
+        if (!isLiveSynced) {
             -1
-        } else if (lyricsState.isSynced) {
+        } else {
             val pos = (playerState.positionMs + syncOffsetMs).coerceAtLeast(0L)
             var idx = -1
-            for (i in lyricsState.lines.indices) {
-                if (lyricsState.lines[i].timestampMs <= pos + 180L) {
+            for (i in effectiveLines.indices) {
+                if (effectiveLines[i].timestampMs <= pos + 150L) {
                     idx = i
                 } else {
                     break
                 }
             }
             idx
-        } else if (estimatedTimestamps.isNotEmpty()) {
-            val pos = (playerState.positionMs + syncOffsetMs).coerceAtLeast(0L)
-            var idx = 0
-            for (i in estimatedTimestamps.indices) {
-                if (estimatedTimestamps[i] <= pos + 180L) {
-                    idx = i
-                } else {
-                    break
-                }
-            }
-            idx
-        } else {
-            -1
         }
     }
 
-    LaunchedEffect(activeIndex, lyricsState.trackId, lyricsState.lines.size, autoScrollEnabled) {
-        if (autoScrollEnabled && activeIndex >= 0 && !listState.isScrollInProgress) {
+    LaunchedEffect(activeIndex, lyricsState.trackId, effectiveLines.size, autoScrollEnabled, isLiveSynced) {
+        if (isLiveSynced && autoScrollEnabled && activeIndex >= 0 && !listState.isScrollInProgress) {
             val target = (activeIndex - 2).coerceAtLeast(0)
             val currentFirst = listState.firstVisibleItemIndex
             runCatching {
@@ -218,7 +201,7 @@ fun LyricsScreen(
                         Icon(
                             Icons.Rounded.Sync,
                             contentDescription = "Adjust lyrics sync timing",
-                            tint = if (showSyncControls || syncOffsetMs != 0L) {
+                            tint = if (showSyncControls || syncOffsetMs != 0L || tapToSyncMode) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onBackground
@@ -298,7 +281,7 @@ fun LyricsScreen(
                             Text("Sync Offset", style = MaterialTheme.typography.labelLarge)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { syncOffsetMs = (syncOffsetMs - 500L).coerceAtLeast(-15_000L) },
+                                    onClick = { syncOffsetMs = (syncOffsetMs - 500L).coerceAtLeast(-60_000L) },
                                     modifier = Modifier.testTag("lyrics_sync_minus")
                                 ) {
                                     Icon(Icons.Rounded.Remove, contentDescription = "Delay lyrics 0.5 seconds")
@@ -309,7 +292,7 @@ fun LyricsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 IconButton(
-                                    onClick = { syncOffsetMs = (syncOffsetMs + 500L).coerceAtMost(15_000L) },
+                                    onClick = { syncOffsetMs = (syncOffsetMs + 500L).coerceAtMost(60_000L) },
                                     modifier = Modifier.testTag("lyrics_sync_plus")
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = "Advance lyrics 0.5 seconds")
@@ -324,13 +307,21 @@ fun LyricsScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
                                 selected = autoScrollEnabled,
                                 onClick = { autoScrollEnabled = !autoScrollEnabled },
-                                label = { Text(if (autoScrollEnabled) "Auto-Scroll On" else "Auto-Scroll Off") }
+                                label = { Text(if (autoScrollEnabled) "Auto-Scroll" else "Manual") }
                             )
+                            if (isLiveSynced) {
+                                FilterChip(
+                                    selected = tapToSyncMode,
+                                    onClick = { tapToSyncMode = !tapToSyncMode },
+                                    label = { Text(if (tapToSyncMode) "Tap Current Line..." else "Tap to Sync") }
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
                             TextButton(onClick = { viewModel.retryLyrics() }) {
                                 Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -393,11 +384,10 @@ fun LyricsScreen(
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             itemsIndexed(
-                                items = lyricsState.lines,
+                                items = effectiveLines,
                                 key = { index, line -> "${index}_${line.timestampMs}" }
                             ) { index, line ->
-                                val hasActiveTracking = lyricsState.isSynced || isUsingAutoTiming
-                                val isActive = !hasActiveTracking || index == activeIndex
+                                val isActive = index == activeIndex
                                 val textColor by animateColorAsState(
                                     targetValue = if (isActive) {
                                         MaterialTheme.colorScheme.onBackground
@@ -407,29 +397,33 @@ fun LyricsScreen(
                                     label = "lyric_color"
                                 )
                                 val lineAlpha by animateFloatAsState(
-                                    targetValue = if (isActive) 1f else 0.44f,
+                                    targetValue = when {
+                                        isActive -> 1f
+                                        activeIndex < 0 && index == 0 -> 0.72f
+                                        else -> 0.38f
+                                    },
                                     label = "lyric_alpha"
                                 )
-                                val seekTargetMs = when {
-                                    lyricsState.isSynced && line.timestampMs >= 0L ->
-                                        (line.timestampMs - syncOffsetMs).coerceAtLeast(0L)
-                                    isUsingAutoTiming && index in estimatedTimestamps.indices ->
-                                        (estimatedTimestamps[index] - syncOffsetMs).coerceAtLeast(0L)
-                                    else -> -1L
-                                }
+                                val canTapLine = isLiveSynced && line.timestampMs >= 0L
 
                                 Text(
                                     text = line.text,
                                     fontFamily = OutfitFontFamily,
                                     fontSize = settings.lyricsFontSizeSp.sp,
                                     lineHeight = (settings.lyricsFontSizeSp * 1.38f).sp,
-                                    fontWeight = if (isActive && hasActiveTracking) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                     color = textColor,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .alpha(lineAlpha)
-                                        .clickable(enabled = seekTargetMs >= 0L) {
-                                            viewModel.seekTo(seekTargetMs)
+                                        .clickable(enabled = canTapLine) {
+                                            if (tapToSyncMode) {
+                                                syncOffsetMs = (line.timestampMs - playerState.positionMs)
+                                                    .coerceIn(-60_000L, 60_000L)
+                                                tapToSyncMode = false
+                                            } else {
+                                                viewModel.seekTo((line.timestampMs - syncOffsetMs).coerceAtLeast(0L))
+                                            }
                                         }
                                 )
                             }
@@ -455,12 +449,13 @@ fun LyricsScreen(
                 ) {
                     Text(
                         text = when {
+                            tapToSyncMode -> "Tap the line being sung now to sync"
                             lyricsState.isSynced -> "Synced Lyrics · Tap line to seek"
-                            isUsingAutoTiming -> "Auto-Timed Lyrics · Tap line to seek"
+                            effectiveLines.isNotEmpty() -> "Auto-Synced Lyrics · Tap line or Sync to adjust"
                             else -> "Lyrics"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = glass.mutedText,
+                        color = if (tapToSyncMode) MaterialTheme.colorScheme.primary else glass.mutedText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)

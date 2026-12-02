@@ -1,6 +1,5 @@
 package com.example.components
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -26,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -59,9 +57,6 @@ fun LivoraAmbientCanvas(
 
     val orbModifier = Modifier
         .fillMaxSize()
-        .let { base ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) base.blur(48.dp) else base
-        }
         .drawBehind {
             val topAlpha = if (isDark) 0.22f else 0.11f
             val bottomAlpha = if (isDark) 0.12f else 0.06f

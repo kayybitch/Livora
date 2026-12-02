@@ -69,8 +69,6 @@ import com.example.components.GlassNavBarItem
 import com.example.components.LiquidGlassScrollableBottomBar
 import com.example.components.LivoraAmbientCanvas
 import com.example.components.MiniPlayerBar
-import com.example.components.OfficialYouTubePlayerSheet
-import com.example.domain.model.DiscoveryItem
 import com.example.domain.model.Track
 import com.example.navigation.LivoraRoute
 import com.example.presentation.developer.DeveloperProfileScreen
@@ -176,14 +174,6 @@ private fun LivoraRootShell(
     var trackForPlaylistDialog by remember { mutableStateOf<Track?>(null) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
-    var activeYouTubeItem by remember { mutableStateOf<DiscoveryItem?>(null) }
-
-    val openYouTubeInApp: (DiscoveryItem) -> Unit = { item ->
-        if (playerState.isPlaying) {
-            playerViewModel.togglePlayPause()
-        }
-        activeYouTubeItem = item
-    }
 
     val destinations = remember {
         listOf(
@@ -237,6 +227,7 @@ private fun LivoraRootShell(
 
             Scaffold(
                 containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     if (!isFullPlayerOrLyrics) {
@@ -303,7 +294,6 @@ private fun LivoraRootShell(
                                     val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     playerViewModel.playQueue(queue, idx)
                                 },
-                                onOpenYouTubePlayer = openYouTubeInApp,
                                 onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                                 onAddToPlaylist = { trackForPlaylistDialog = it },
                                 onOpenPlaylist = { playlistId ->
@@ -323,7 +313,6 @@ private fun LivoraRootShell(
                                     val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                     playerViewModel.playQueue(queue, idx)
                                 },
-                                onOpenYouTubePlayer = openYouTubeInApp,
                                 onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
                                 onAddToPlaylist = { trackForPlaylistDialog = it },
                                 contentBottomPadding = contentBottomPadding
@@ -434,14 +423,6 @@ private fun LivoraRootShell(
             onDismiss = { showQueueSheet = false }
         )
     }
-
-    activeYouTubeItem?.let { ytItem ->
-        OfficialYouTubePlayerSheet(
-            initialItem = ytItem,
-            innerTubeRepository = livoraApp.innerTubeRepository,
-            onDismiss = { activeYouTubeItem = null }
-        )
-    }
 }
 
 class LivoraViewModelFactory(private val app: LivoraApp) : ViewModelProvider.Factory {
@@ -459,13 +440,17 @@ class LivoraViewModelFactory(private val app: LivoraApp) : ViewModelProvider.Fac
             modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(
                 musicRepository = app.musicRepository,
                 audiusRepository = app.audiusRepository,
+                archiveAudioRepository = app.archiveAudioRepository,
+                openMusicRepository = app.openMusicRepository,
                 playlistRepository = app.playlistRepository,
                 innerTubeRepository = app.innerTubeRepository,
                 settingsRepository = app.settingsRepository
             ) as T
             modelClass.isAssignableFrom(SearchViewModel::class.java) -> SearchViewModel(
                 innerTubeRepository = app.innerTubeRepository,
+                openMusicRepository = app.openMusicRepository,
                 audiusRepository = app.audiusRepository,
+                archiveAudioRepository = app.archiveAudioRepository,
                 musicRepository = app.musicRepository
             ) as T
             modelClass.isAssignableFrom(LibraryViewModel::class.java) -> LibraryViewModel(

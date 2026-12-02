@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.components.AnimatedWaveformIndicator
-import com.example.components.DiscoveryListItem
 import com.example.components.LiquidGlassSurface
 import com.example.components.LivoraArtwork
 import com.example.components.SongListItem
@@ -72,7 +70,6 @@ fun HomeScreen(
     playerState: PlayerUiState,
     onNavigateToSearch: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
-    onOpenYouTubePlayer: (DiscoveryItem) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
@@ -193,12 +190,12 @@ fun HomeScreen(
             }
         }
 
-        // Quick Picks — 2-column grid of real playable music (offline + live streaming)
+        // Quick Picks — Full-length offline + streaming music
         if (state.quickPickTracks.isNotEmpty()) {
             item {
                 SectionHeader(
                     title = "Quick Picks",
-                    subtitle = "Tap any track to listen instantly"
+                    subtitle = "Full-length Indonesian & global tracks"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 val rows = state.quickPickTracks.chunked(2)
@@ -239,12 +236,12 @@ fun HomeScreen(
             }
         }
 
-        // Recommended Songs
+        // Recommended Songs (Full Length)
         if (state.recommendedTracks.isNotEmpty()) {
             item {
                 SectionHeader(
                     title = "Recommended Songs",
-                    subtitle = "Stream directly with Equalizer & Lyrics"
+                    subtitle = "Full-length audio · Equalizer & Synced Lyrics"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalTrackCarousel(
@@ -255,11 +252,12 @@ fun HomeScreen(
             }
         }
 
-        // Popular Music
+        // Popular Music (Full Length)
         if (state.popularTracks.isNotEmpty()) {
             item {
                 SectionHeader(
-                    title = "Popular Music",
+                    title = "Popular Full Tracks",
+                    subtitle = "Indonesian & Global Indie · Full Duration",
                     actionLabel = "Play All",
                     onAction = {
                         state.popularTracks.firstOrNull()?.let { first ->
@@ -276,19 +274,48 @@ fun HomeScreen(
             }
         }
 
+        // Indonesian Full Songs (plays directly inside LIVORA's built-in audio player)
+        if (state.indonesiaChartTracks.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Indonesian Full Songs",
+                    subtitle = "Full-length Indonesian music · Plays in LIVORA",
+                    actionLabel = "Play All",
+                    onAction = {
+                        state.indonesiaChartTracks.firstOrNull()?.let { first ->
+                            onPlayTrack(first, state.indonesiaChartTracks)
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    state.indonesiaChartTracks.take(6).forEach { track ->
+                        SongListItem(
+                            track = track,
+                            isCurrent = playerState.currentTrack?.id == track.id,
+                            isPlaying = playerState.isPlaying,
+                            onClick = { onPlayTrack(track, state.indonesiaChartTracks) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onAddToPlaylist = { onAddToPlaylist(track) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Featured Albums & Trending Playlists
         if (state.trendingPlaylists.isNotEmpty()) {
             item {
                 SectionHeader(
                     title = "Featured Playlists & Albums",
-                    subtitle = "Curated collections ready to play"
+                    subtitle = "Collections & Indonesian albums ready to play"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(state.trendingPlaylists, key = { it.id }) { item ->
                         DiscoveryPosterCard(
                             item = item,
-                            onClick = { viewModel.openAudiusPlaylist(item) }
+                            onClick = { viewModel.openPlayableCollection(item) }
                         )
                     }
                 }
@@ -430,70 +457,44 @@ fun HomeScreen(
             }
         }
 
-        // Dynamic YouTube Music InnerTube Discovery Sections (opens Official In-App YouTube Player)
-        if (state.innerTubeEnabled) {
-            if (state.isDiscoveryLoading && state.popularTracks.isEmpty() && state.discoverySections.isEmpty()) {
-                item {
-                    LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = "Loading music streams & discovery...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = glass.mutedText
-                            )
-                        }
-                    }
-                }
-            } else if (state.discoveryError != null && state.popularTracks.isEmpty() && state.discoverySections.isEmpty()) {
-                item {
-                    LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Streaming Feed Offline", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "Check your connection or listen to your offline device library.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = glass.mutedText
-                                )
-                            }
-                            IconButton(onClick = { viewModel.refreshDiscovery() }) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Retry discovery")
-                            }
-                        }
+        // Loading / offline state for streaming feeds
+        if (state.isDiscoveryLoading && state.popularTracks.isEmpty() && state.indonesiaChartTracks.isEmpty()) {
+            item {
+                LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "Loading music streams...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.mutedText
+                        )
                     }
                 }
             }
-
-            itemsIndexed(state.discoverySections, key = { idx, s -> "${idx}_${s.title}" }) { _, section ->
-                Column {
-                    SectionHeader(
-                        title = section.title,
-                        subtitle = "YouTube Music Discovery · Official In-App Player"
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(section.items, key = { "${section.title}_${it.id}_${it.title}" }) { item ->
-                            DiscoveryPosterCard(
-                                item = item,
-                                onClick = {
-                                    if (!item.videoId.isNullOrBlank()) {
-                                        onOpenYouTubePlayer(item)
-                                    } else if (item.browseId != null) {
-                                        viewModel.browseDiscoveryItem(item)
-                                    }
-                                }
+        } else if (state.discoveryError != null && state.popularTracks.isEmpty() && state.indonesiaChartTracks.isEmpty()) {
+            item {
+                LiquidGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Streaming Feed Offline", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Check your connection or listen to your offline device library.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glass.mutedText
                             )
+                        }
+                        IconButton(onClick = { viewModel.refreshDiscovery() }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Retry discovery")
                         }
                     }
                 }
@@ -573,34 +574,12 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.height(380.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        state.browsedDetailSections.forEach { sec ->
-                            item {
-                                Text(
-                                    text = sec.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.padding(vertical = 4.dp)
-                                )
-                            }
-                            items(sec.items, key = { "${sec.title}_${it.id}_${it.title}" }) { item ->
-                                DiscoveryListItem(
-                                    item = item,
-                                    onClick = {
-                                        if (!item.videoId.isNullOrBlank()) {
-                                            viewModel.closeBrowseDetail()
-                                            onOpenYouTubePlayer(item)
-                                        } else if (item.browseId != null) {
-                                            viewModel.browseDiscoveryItem(item)
-                                        }
-                                    },
-                                    onOpenOfficialYouTube = { onOpenYouTubePlayer(item) }
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "No playable tracks available in this collection.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glass.mutedText,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
                 }
             }
         }

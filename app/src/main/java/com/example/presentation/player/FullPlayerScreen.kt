@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +84,7 @@ import com.example.components.LiquidGlassSurface
 import com.example.components.LivoraAmbientCanvas
 import com.example.components.LivoraArtwork
 import com.example.domain.model.RepeatMode
+import com.example.network.lyrics.LrcParser
 import com.example.ui.theme.LivoraFavoriteCoral
 import com.example.ui.theme.LocalLivoraColors
 import com.example.utils.TimeFormatter
@@ -99,6 +101,7 @@ fun FullPlayerScreen(
     BackHandler { onCollapse() }
 
     val state by viewModel.playerState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val glass = LocalLivoraColors.current
     val context = LocalContext.current
     val track = state.currentTrack
@@ -288,6 +291,7 @@ fun FullPlayerScreen(
                         PlayerControlsColumn(
                             track = track,
                             state = state,
+                            lyricsState = lyricsState,
                             sliderPos = sliderPos,
                             onValueChange = {
                                 isScrubbing = true
@@ -348,6 +352,7 @@ fun FullPlayerScreen(
                         PlayerControlsColumn(
                             track = track,
                             state = state,
+                            lyricsState = lyricsState,
                             sliderPos = sliderPos,
                             onValueChange = {
                                 isScrubbing = true
@@ -396,6 +401,7 @@ fun FullPlayerScreen(
 private fun PlayerControlsColumn(
     track: com.example.domain.model.Track,
     state: com.example.domain.model.PlayerUiState,
+    lyricsState: com.example.domain.model.LyricsState,
     sliderPos: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
@@ -408,10 +414,82 @@ private fun PlayerControlsColumn(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLivoraColors.current
+    val effectiveDurationMs = state.durationMs.takeIf { it > 0L } ?: track.durationMs.takeIf { it > 0L } ?: 180_000L
+    val liveLyricLines = remember(lyricsState.lines, lyricsState.isSynced, effectiveDurationMs) {
+        when {
+            lyricsState.lines.isEmpty() -> emptyList()
+            lyricsState.isSynced -> lyricsState.lines
+            else -> LrcParser.estimateLineTimestamps(lyricsState.lines, effectiveDurationMs)
+        }
+    }
+    val currentLyricText = remember(liveLyricLines, state.positionMs) {
+        if (liveLyricLines.isEmpty()) {
+            null
+        } else {
+            val pos = state.positionMs
+            var activeText: String? = null
+            for (line in liveLyricLines) {
+                if (line.timestampMs <= pos + 150L) {
+                    activeText = line.text
+                } else {
+                    break
+                }
+            }
+            activeText ?: liveLyricLines.firstOrNull()?.text
+        }
+    }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (!currentLyricText.isNullOrBlank()) {
+            LiquidGlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("player_live_lyric_preview"),
+                shape = RoundedCornerShape(14.dp),
+                onClick = onOpenLyrics
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lyrics,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = currentLyricText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        if (!state.playbackError.isNullOrBlank()) {
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(
+                    text = state.playbackError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
+
         // Title + Artist + Favorite
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -522,12 +600,20 @@ private fun PlayerControlsColumn(
                     .background(MaterialTheme.colorScheme.primary)
                     .testTag("player_play_pause_button")
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(R.string.cd_play_pause),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(36.dp)
-                )
+                if (state.isResolvingStream) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.cd_play_pause),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
             }
 
             IconButton(
